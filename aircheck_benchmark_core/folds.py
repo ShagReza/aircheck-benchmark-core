@@ -194,13 +194,16 @@ def cluster_labels(X, algorithm="agglomerative", **settings) -> np.ndarray:
 def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomerative", n_clusters=20,
                             linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
                             bitbirch_branching_factor=50, test_pos_per_fold=100, test_neg_fraction=0.25,
-                            max_active_share=0.5, seed=42):
+                            max_active_share=0.5, test_pos_pick="random", seed=42):
     """Cluster-held-out folds, clustering the actives only.
 
     1. Cluster only the positives (`algorithm`, by default agglomerative into `n_clusters` groups).
     2. Each fold's test positives come from whole clusters (largest unused cluster first, topped up with the
        smallest ones until there are `test_pos_per_fold` positives). Every positive in those clusters is
        removed from that fold's training set, so each fold is tested on chemistry it has not trained on.
+       `test_pos_pick` decides which of them are tested: "random" (the default, as ml-pipeline-aircheck
+       did) or "maxmin", the farthest-point pick `cluster_all` uses, which spreads them across the cluster
+       instead of letting chance bunch them together. "maxmin" gives different folds from the original.
     3. Test negatives are a random `test_neg_fraction` of all negatives, drawn fresh for each fold (so they
        can repeat across folds); the remaining negatives are used for training.
     4. Up to `n_folds` folds are built, stopping early when unused clusters run out: a fold always takes
@@ -215,6 +218,8 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
     `fingerprints` holds one row per positive only (in the order of the positives in `labels`).
     Defaults are those of ml-pipeline-aircheck, except n_folds (10 there).
     """
+    if test_pos_pick not in ("random", "maxmin"):
+        raise ValueError(f"test_pos_pick must be 'random' or 'maxmin', not {test_pos_pick!r}")
     labels = np.asarray(labels).astype(int)
     pos_idx, neg_idx = np.where(labels == 1)[0], np.where(labels == 0)[0]
     if len(pos_idx) < test_pos_per_fold:
@@ -250,7 +255,11 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
         if len(members) < test_pos_per_fold:
             break
         members = np.array(members)
-        test_pos = np.sort(rng.choice(members, size=test_pos_per_fold, replace=False))
+        if test_pos_pick == "maxmin":  # `fingerprints` has one row per positive, so map rows to positions
+            among_positives = np.searchsorted(pos_idx, members)
+            test_pos = pos_idx[maxmin_pick(fingerprints, among_positives, test_pos_per_fold)]
+        else:
+            test_pos = np.sort(rng.choice(members, size=test_pos_per_fold, replace=False))
         groups.append((test_pos, np.sort(members), selected))
         # One at a time, as in ml-pipeline-aircheck: `unused -= set(selected)` leaves the set in another
         # iteration order, which picks a different cluster when two have the same size
@@ -272,7 +281,8 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
         folds.append(Fold(np.where(train_mask)[0], np.sort(np.concatenate([test_pos, test_neg])),
                           info={"clusters": [int(c) for c in selected],
                                 "held_out_pos": len(excluded_pos) - len(test_pos)}))
-    return folds, {"method": "cluster_positives", "clusters": len(cluster_to_pos), **excluded}
+    return folds, {"method": "cluster_positives", "clusters": len(cluster_to_pos),
+                   "test_pos_pick": test_pos_pick, **excluded}
 
 
 # The settings `cluster_all_auto` tries, in order: (test actives per fold, inactives per active).

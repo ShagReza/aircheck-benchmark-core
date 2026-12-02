@@ -46,7 +46,9 @@ Writes, in `--out`:
 `cluster_positives` reproduces `cv_method: 'cluster'` in `ml-pipeline-aircheck` (`_build_cluster_folds`) and
 the forks' `cluster_cv_folds.ipynb`; it was called `cluster` until core 0.2.0, and its defaults are the
 pipeline's except `--n-folds` (5 here, 10 there). A fold takes whole clusters, so there can never be more
-folds than clusters: asking for more gives fewer. Full description:
+folds than clusters: asking for more gives fewer. `--test-pos-pick maxmin` spreads a fold's test actives
+across its clusters instead of drawing them at random, as the `cluster_all` methods do; it gives different
+folds from the original, so `random` stays the default. Full description:
 [cluster_positives.md](aircheck_benchmark_core/cluster_positives.md), and
 [cluster_all.md](aircheck_benchmark_core/cluster_all.md) for the other two.
 

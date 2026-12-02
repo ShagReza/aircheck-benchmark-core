@@ -17,7 +17,7 @@ the held-out actives.
 3. For each fold, up to `--n-folds`:
    - take the **largest unused** cluster, then add the **smallest** others until the chosen clusters hold
      at least `--test-pos-per-fold` (100) actives
-   - pick exactly that many of them at random (`--seed`) as the fold's **test actives**
+   - pick exactly that many of them as the fold's **test actives**, by `--test-pos-pick`
    - mark those clusters used, so no other fold draws from them
 4. Stop early when the unused clusters no longer hold `--test-pos-per-fold` actives between them. A fold
    takes whole clusters, so **there can never be more folds than clusters**: asking for more gives fewer.
@@ -28,6 +28,16 @@ the held-out actives.
    not only the ones being tested — that is what makes it a held-out-chemistry test.
 
 Defaults match `ml-pipeline-aircheck` except `--n-folds`, 5 here and 10 there.
+
+### `--test-pos-pick`
+
+A fold's clusters usually hold more actives than it tests on — 695 in one PGK2 cluster against 100 tested —
+so something has to choose. `random` (the default) draws them with `--seed`, as `ml-pipeline-aircheck` did.
+`maxmin` uses the farthest-point pick that [cluster_all](cluster_all.md) uses, which spreads the chosen
+actives across the cluster instead of letting chance bunch them into one corner of it.
+
+`maxmin` is the better test set, but it produces **different folds** from the original, so it is not the
+default. The JSON records which was used.
 
 ### The `--max-active-share` rule
 
