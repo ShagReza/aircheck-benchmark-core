@@ -45,7 +45,9 @@ def main(argv=None):
     p.add_argument("--bitbirch-branching-factor", type=int, help="cluster methods, bitbirch only")
     p.add_argument("--test-pos-per-fold", type=int, help="cluster methods: test actives per fold")
     p.add_argument("--test-neg-fraction", type=float, help="cluster_positives only: share of all inactives")
-    p.add_argument("--neg-multiple", type=int, help="cluster_all only: test inactives per active (default 10)")
+    p.add_argument("--neg-multiple", type=int,
+                   help="cluster_all only: inactives per active a cluster needs to be a fold (default 10); "
+                        "the test set then takes all of that cluster's inactives")
     p.add_argument("--max-active-share", type=float,
                    help="cluster_all methods: a cluster with more than this share of the actives is kept for "
                         "training only, never held out (default 0.5)")
@@ -102,8 +104,8 @@ def main(argv=None):
         if info.get("method_info"):
             mi = info["method_info"]
             for a in mi["attempts"]:
-                print(f"  tried {a['test_pos_per_fold']} actives + {a['test_neg_per_fold']} inactives "
-                      f"per fold -> {a['clusters']} cluster(s), {a['folds']} fold(s)")
+                print(f"  tried {a['test_pos_per_fold']} actives and at least {a['neg_floor']} inactives "
+                      f"per cluster -> {a['clusters']} cluster(s), {a['folds']} fold(s)")
             print(f"  -> {mi['note'] if mi['fallback'] else 'using ' + str(mi['chosen'])}")
         if info["positive_filter"]:
             pf = info["positive_filter"]

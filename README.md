@@ -51,8 +51,9 @@ folds than clusters: asking for more gives fewer.
 **`cluster_all`** clusters every molecule, then merges the cluster furthest from usable into its closest
 neighbour until each holds `--test-pos-per-fold` actives and `--neg-multiple` times that many inactives.
 Each surviving cluster is one fold: it is tested on that many actives (picked by MaxMin, so they are as
-varied as possible) and inactives from its own cluster, and trains on all the other clusters. The fold count
-comes from the data, not `--n-folds`.
+varied as possible) plus **all** of its own inactives, and trains on all the other clusters. The inactives
+setting is only a floor for being a fold, not a cap on the test set, so folds hold the same number of actives
+but differ in inactives. The fold count comes from the data, not `--n-folds`.
 
 Merging concentrates, and holding out an active-rich cluster can leave its fold with almost no actives to
 train on (103 of 2,153, on PGK2). So a cluster with more than `--max-active-share` (0.5) of the actives is
@@ -70,11 +71,14 @@ rung chosen, every rung tried, and any fallback — worth checking, since a low 
 
 **Clustering**, for all three cluster methods, on the `--fingerprint-col` (default `ECFP4`) read as binary:
 
-| `--algorithm` | Number of clusters | Its settings |
+| `--algorithm` | Number of clusters | Its settings, with defaults |
 |---|---|---|
-| `agglomerative` (default) | exactly `--n-clusters` | `--n-clusters`, `--linkage` |
-| `butina` | decided by the data | `--cutoff` (Tanimoto distance) |
-| `bitbirch` | decided by the data | `--bitbirch-threshold`, `--bitbirch-branching-factor` |
+| `agglomerative` (default) | exactly `--n-clusters` | `--n-clusters` 20, `--linkage` average |
+| `butina` | decided by the data | `--cutoff` 0.35 (Tanimoto distance: lower = tighter, more clusters) |
+| `bitbirch` | decided by the data | `--bitbirch-threshold` 0.65 (higher = tighter, more clusters), `--bitbirch-branching-factor` 50 |
+
+`--n-clusters` 20 comes from `cluster_positives`, which clusters only the actives. The `cluster_all` methods
+cluster everything, so they usually want more — 60 or above on the files tested here.
 
 The first two build an all-pairs distance matrix and raise a `MemoryError` naming the size past
 `folds.MAX_PAIRWISE_GB` (8 GB), so use `bitbirch` above that. `bitbirch` needs
