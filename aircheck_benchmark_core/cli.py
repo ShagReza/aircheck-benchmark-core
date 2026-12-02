@@ -7,9 +7,13 @@ from pathlib import Path
 import pandas as pd
 
 from . import __version__
-from .folds import METHODS, make_folds
+from .folds import CLUSTERERS, METHODS, make_folds
 from .metrics import HIT_KS, THRESHOLD, read_predictions, score_predictions
 from .report import make_report
+
+# Settings passed on to the fold method; left out on the command line -> the method's own default
+FOLD_SETTINGS = ("n_folds", "seed", "algorithm", "n_clusters", "linkage", "cutoff", "bitbirch_threshold",
+                 "bitbirch_branching_factor", "test_pos_per_fold", "test_neg_fraction")
 
 
 def main(argv=None):
@@ -20,18 +24,26 @@ def main(argv=None):
     p = sub.add_parser("make-folds", help="build cross-validation folds for a training file")
     p.add_argument("--train", required=True, help="training data (parquet or CSV)")
     p.add_argument("--out", required=True, help="folder for the CSV, .npz and .json")
-    p.add_argument("--method", default="cluster", choices=sorted(METHODS))
+    p.add_argument("--method", default="cluster_positives", choices=sorted(METHODS))
     p.add_argument("--smiles-col", default="SMILES")
     p.add_argument("--label-col", default="LABEL")
-    p.add_argument("--fingerprint-col", default="ECFP4", help="used by cluster folds only")
+    p.add_argument("--fingerprint-col", default="ECFP4", help="used by the cluster methods only")
     p.add_argument("--nrows", type=int, help="use only the first N rows")
+    # Keeping only the strong actives: off unless a column is named
+    p.add_argument("--pos-filter-col", help="a numeric column; actives outside the range below are dropped")
+    p.add_argument("--pos-filter-min", type=float, default=5.0, help="lowest value an active may have (>=)")
+    p.add_argument("--pos-filter-max", type=float, help="highest value an active may have (<=); no limit by default")
     # Method settings: left out -> the method's own default
     p.add_argument("--n-folds", type=int)
-    p.add_argument("--seed", type=int)
-    p.add_argument("--n-clusters", type=int, help="cluster only")
-    p.add_argument("--linkage", help="cluster only")
-    p.add_argument("--test-pos-per-fold", type=int, help="cluster only")
-    p.add_argument("--test-neg-fraction", type=float, help="cluster only")
+    p.add_argument("--seed", type=int, help="not used by cluster_all, which is deterministic")
+    p.add_argument("--algorithm", choices=sorted(CLUSTERERS), help="cluster methods only: how to cluster")
+    p.add_argument("--n-clusters", type=int, help="cluster methods, agglomerative only")
+    p.add_argument("--linkage", help="cluster methods, agglomerative only")
+    p.add_argument("--cutoff", type=float, help="cluster methods, butina only: Tanimoto distance cutoff")
+    p.add_argument("--bitbirch-threshold", type=float, help="cluster methods, bitbirch only")
+    p.add_argument("--bitbirch-branching-factor", type=int, help="cluster methods, bitbirch only")
+    p.add_argument("--test-pos-per-fold", type=int, help="cluster_positives only")
+    p.add_argument("--test-neg-fraction", type=float, help="cluster_positives only")
 
     p = sub.add_parser("score", help="compute the metrics from a predictions file")
     p.add_argument("--predictions", required=True, help="predictions (CSV or parquet); see metrics.py for the columns")
@@ -73,11 +85,18 @@ def main(argv=None):
             table.to_csv(args.out, index=False)
             print(f"Saved {args.out}")
     elif args.command == "make-folds":
-        params = {k: getattr(args, k) for k in ("n_folds", "seed", "n_clusters", "linkage", "test_pos_per_fold",
-                                                 "test_neg_fraction") if getattr(args, k) is not None}
+        params = {k: getattr(args, k) for k in FOLD_SETTINGS if getattr(args, k) is not None}
         paths = make_folds(args.train, args.out, method=args.method, smiles_col=args.smiles_col,
-                           label_col=args.label_col, fingerprint_col=args.fingerprint_col, nrows=args.nrows, **params)
+                           label_col=args.label_col, fingerprint_col=args.fingerprint_col, nrows=args.nrows,
+                           pos_filter_col=args.pos_filter_col, pos_filter_min=args.pos_filter_min,
+                           pos_filter_max=args.pos_filter_max, **params)
         info = json.loads(paths["info"].read_text())
+        if info["positive_filter"]:
+            pf = info["positive_filter"]
+            print(f"Actives filter on {pf['column']} (min={pf['min']}, max={pf['max']}): "
+                  f"kept {pf['positives_kept']:,} of {pf['positives_before']:,}")
+        print(f"{info['method']}: {info['n_folds']} fold(s) from {info['n_rows']:,} rows "
+              f"({info['n_pos']:,} actives)")
         for f in info["folds"]:
             print(f"fold {f['fold']}: train={f['train']:,} ({f['train_pos']} pos)  test={f['test']:,} ({f['test_pos']} pos)")
         for path in paths.values():

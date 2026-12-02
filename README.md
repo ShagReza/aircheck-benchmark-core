@@ -5,7 +5,7 @@ the same cross-validation folds and the same metrics.
 
 | Module | What it holds |
 |---|---|
-| `folds.py` | fold methods (`random`, `stratified`, `cluster`), `make_folds` (build + save), `load_folds` |
+| `folds.py` | fold methods (`random`, `stratified`, `cluster_positives`, `cluster_all`), clustering algorithms, `make_folds` (build + save), `load_folds` |
 | `metrics.py` | `compute_metrics` (hit@200/100/50, AUROC, PR AUC, precision, recall, specificity, accuracy), `score_predictions` |
 | `report.py` | `make_report`: one report for any number of runs (methods and models) |
 | `lgbm.py` | `train_and_score`: LightGBM on any model's embeddings (needs `lightgbm`) |
@@ -25,8 +25,7 @@ aircheck-benchmark-core @ git+ssh://git@github.com/ShagReza/aircheck-benchmark-c
 ## Make folds
 
 ```bash
-aircheck-bench make-folds --train train.parquet --out folds/ --method cluster
-aircheck-bench make-folds --train train.parquet --out folds/ --method stratified --n-folds 5
+aircheck-bench make-folds --train train.parquet --out folds/ --method cluster_positives
 aircheck-bench make-folds --help   # all options
 ```
 Writes, in `--out`:
@@ -35,10 +34,41 @@ Writes, in `--out`:
 <train name>_<method>_cv_folds.npz   fold0_train, fold0_test, fold1_train, ... (0-based rows of the CSV)
 <train name>_<method>_cv_folds.json  method, settings, input file checksum, core version, per-fold counts
 ```
-`cluster` reads the `ECFP4` column (`--fingerprint-col`) and follows `cv_method: 'cluster'` in
-`ml-pipeline-aircheck` (`_build_cluster_folds`), giving the same folds; its defaults are those of the
-pipeline except `--n-folds` (5 here, 10 there). The CSV and `.npz` have the same layout as the files from
-the forks' `cluster_cv_folds.ipynb`.
+
+| `--method` | What a fold holds out |
+|---|---|
+| `random` | a random slice of the rows |
+| `stratified` | a random slice that keeps the active rate |
+| `cluster_positives` | whole clusters of **actives**, plus a random share of the inactives |
+| `cluster_all` | whole clusters of **all** molecules, so each molecule is tested exactly once |
+
+`cluster_positives` reproduces `cv_method: 'cluster'` in `ml-pipeline-aircheck` (`_build_cluster_folds`) and
+the forks' `cluster_cv_folds.ipynb`; it was called `cluster` until core 0.2.0, and its defaults are the
+pipeline's except `--n-folds` (5 here, 10 there). `cluster_all` is new and its fold layout is provisional.
+A fold takes whole clusters, so there can never be more folds than clusters: asking for more gives fewer.
+
+**Clustering**, for both cluster methods, on the `--fingerprint-col` (default `ECFP4`) read as binary:
+
+| `--algorithm` | Number of clusters | Its settings |
+|---|---|---|
+| `agglomerative` (default) | exactly `--n-clusters` | `--n-clusters`, `--linkage` |
+| `butina` | decided by the data | `--cutoff` (Tanimoto distance) |
+| `bitbirch` | decided by the data | `--bitbirch-threshold`, `--bitbirch-branching-factor` |
+
+The first two build an all-pairs distance matrix and raise a `MemoryError` naming the size past
+`folds.MAX_PAIRWISE_GB` (8 GB), so use `bitbirch` above that. `bitbirch` needs
+`pip install git+https://github.com/mqcomplab/bitbirch` and is untested so far.
+
+**Keeping only the strong actives**, for any method. Off unless you name a column:
+```bash
+--pos-filter-col target_count                           # at least 5 (the default minimum)
+--pos-filter-col target_count --pos-filter-min 10        # stricter
+--pos-filter-col target_zscore --pos-filter-min 0.56     # any numeric column, any threshold
+```
+Useful when there are more actives than the clustering can hold, or to train only on the actives you trust.
+Those rows are dropped, not relabelled 0, and an active with no value (NaN) does not pass; inactives are
+never touched. `--pos-filter-max` adds an upper limit. The JSON records what went as `positive_filter`.
+Fewer actives can mean fewer folds, and the file names do not change, so give each condition its own `--out`.
 
 ## Score predictions
 
@@ -102,4 +132,16 @@ add it to `METRIC_GROUPS`. It appears in every `compute_metrics` result and in `
 ## Add a fold method
 
 Write a function in `folds.py` that takes `labels` (plus its settings, with defaults) and returns a list of
-`Fold(train, test)`, then add it to `METHODS`. It becomes available as `--method <name>`.
+`Fold(train, test)`, then add it to `METHODS`. It becomes available as `--method <name>`. A method that needs
+fingerprints takes them as its second argument and is listed in `FINGERPRINTS` as needing them for the
+`"positives"` or for `"all"` rows.
+
+Settings are read from the function's signature, so each one needs a default, every default is written down
+in exactly one place, and the JSON records them all. Passing a setting a method does not take is an error.
+
+## Add a clustering algorithm
+
+Write a function in `folds.py` that takes the binary fingerprint matrix plus `**_` (so it can ignore the
+other algorithms' settings) and returns one cluster id per row, then add it to `CLUSTERERS`. Add it to
+`PAIRWISE` as well if it builds an n x n matrix, so the memory guard covers it. For its settings to be
+reachable from the command line, add them to the cluster methods' signatures and to `cli.py`.
