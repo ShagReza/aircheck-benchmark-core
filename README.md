@@ -10,6 +10,7 @@ the same cross-validation folds and the same metrics.
 | `report.py` | `make_report`: one report for any number of runs (methods and models) |
 | `lgbm.py` | `train_and_score`: LightGBM on any model's embeddings (needs `lightgbm`) |
 | `cli.py` | the `aircheck-bench` command: `make-folds`, `score`, `report` |
+| `umap_folds.py` | draw the folds of several methods on one UMAP, to compare them (needs `[umap]`) |
 
 ## Install
 
@@ -98,6 +99,21 @@ Useful when there are more actives than the clustering can hold, or to train onl
 Those rows are dropped, not relabelled 0, and an active with no value (NaN) does not pass; inactives are
 never touched. `--pos-filter-max` adds an upper limit. The JSON records what went as `positive_filter`.
 Fewer actives can mean fewer folds, and the file names do not change, so give each condition its own `--out`.
+
+### Seeing the folds
+
+One UMAP is fitted on the whole training file, then each fold is drawn in that same 2D space, so the panels
+compare directly:
+
+```bash
+pip install -e '.[umap]'
+python -m aircheck_benchmark_core.umap_folds --train train.parquet --out umap/ \
+    --methods cluster_positives,cluster_all_auto
+```
+Training molecules are grey and test molecules blue, dark for actives and light for inactives, with the
+actives a cluster held out but did not test in orange. It writes one picture per fold, one per method and
+one with everything, plus `umap.csv` and the fold files themselves. UMAP is fitted on every molecule, so
+this is slow on a big file and deliberately separate from making folds.
 
 ## Score predictions
 
