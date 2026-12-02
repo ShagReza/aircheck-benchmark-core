@@ -13,7 +13,8 @@ from .report import make_report
 
 # Settings passed on to the fold method; left out on the command line -> the method's own default
 FOLD_SETTINGS = ("n_folds", "seed", "algorithm", "n_clusters", "linkage", "cutoff", "bitbirch_threshold",
-                 "bitbirch_branching_factor", "test_pos_per_fold", "test_neg_fraction")
+                 "bitbirch_branching_factor", "test_pos_per_fold", "test_neg_fraction", "neg_multiple",
+                 "min_folds", "max_active_share", "fallback")
 
 
 def main(argv=None):
@@ -34,7 +35,7 @@ def main(argv=None):
     p.add_argument("--pos-filter-min", type=float, default=5.0, help="lowest value an active may have (>=)")
     p.add_argument("--pos-filter-max", type=float, help="highest value an active may have (<=); no limit by default")
     # Method settings: left out -> the method's own default
-    p.add_argument("--n-folds", type=int)
+    p.add_argument("--n-folds", type=int, help="not used by cluster_all, which gets its count from the data")
     p.add_argument("--seed", type=int, help="not used by cluster_all, which is deterministic")
     p.add_argument("--algorithm", choices=sorted(CLUSTERERS), help="cluster methods only: how to cluster")
     p.add_argument("--n-clusters", type=int, help="cluster methods, agglomerative only")
@@ -42,8 +43,15 @@ def main(argv=None):
     p.add_argument("--cutoff", type=float, help="cluster methods, butina only: Tanimoto distance cutoff")
     p.add_argument("--bitbirch-threshold", type=float, help="cluster methods, bitbirch only")
     p.add_argument("--bitbirch-branching-factor", type=int, help="cluster methods, bitbirch only")
-    p.add_argument("--test-pos-per-fold", type=int, help="cluster_positives only")
-    p.add_argument("--test-neg-fraction", type=float, help="cluster_positives only")
+    p.add_argument("--test-pos-per-fold", type=int, help="cluster methods: test actives per fold")
+    p.add_argument("--test-neg-fraction", type=float, help="cluster_positives only: share of all inactives")
+    p.add_argument("--neg-multiple", type=int, help="cluster_all only: test inactives per active (default 10)")
+    p.add_argument("--max-active-share", type=float,
+                   help="cluster_all methods: a cluster with more than this share of the actives is kept for "
+                        "training only, never held out (default 0.5)")
+    p.add_argument("--min-folds", type=int, help="cluster_all_auto only: folds a rung must give (default 3)")
+    p.add_argument("--fallback", choices=["stratified", "none"],
+                   help="cluster_all_auto only: what to do when no rung works (default stratified)")
 
     p = sub.add_parser("score", help="compute the metrics from a predictions file")
     p.add_argument("--predictions", required=True, help="predictions (CSV or parquet); see metrics.py for the columns")
@@ -91,6 +99,12 @@ def main(argv=None):
                            pos_filter_col=args.pos_filter_col, pos_filter_min=args.pos_filter_min,
                            pos_filter_max=args.pos_filter_max, **params)
         info = json.loads(paths["info"].read_text())
+        if info.get("method_info"):
+            mi = info["method_info"]
+            for a in mi["attempts"]:
+                print(f"  tried {a['test_pos_per_fold']} actives + {a['test_neg_per_fold']} inactives "
+                      f"per fold -> {a['clusters']} cluster(s), {a['folds']} fold(s)")
+            print(f"  -> {mi['note'] if mi['fallback'] else 'using ' + str(mi['chosen'])}")
         if info["positive_filter"]:
             pf = info["positive_filter"]
             print(f"Actives filter on {pf['column']} (min={pf['min']}, max={pf['max']}): "

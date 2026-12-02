@@ -1,12 +1,16 @@
 """Cross-validation folds: made once per dataset, saved to files, and used by every model.
 
-Methods (add a new one by writing a function that returns a list of `Fold` and adding it to `METHODS`):
+Methods (add a new one by writing a function that returns a list of `Fold`, or (folds, dict) when it
+has choices worth reporting, and adding it to `METHODS`):
   random             KFold on shuffled rows
   stratified         StratifiedKFold: each fold keeps the label ratio
   cluster_positives  cluster the actives, hold out whole clusters, as `cv_method: 'cluster'` in
                      ml-pipeline-aircheck (`_build_cluster_folds` in model_utils.py) and the forks'
                      `cluster_cv_folds.ipynb`
-  cluster_all        cluster every molecule, actives and inactives, and give each fold whole clusters
+  cluster_all        cluster every molecule, merge the clusters until each is big enough to be a
+                     fold, and hold out one whole cluster per fold
+  cluster_all_auto   cluster_all, trying steadily smaller fold sizes until enough folds come out, and
+                     falling back to stratified folds if none do
 
 The two cluster methods choose their clustering with `algorithm` (see `CLUSTERERS`): `agglomerative`
 (the default, what ml-pipeline-aircheck used), `butina` or `bitbirch`.
@@ -69,6 +73,47 @@ def tanimoto_distance(X) -> np.ndarray:
     dist = 1.0 - sim
     np.fill_diagonal(dist, 0.0)
     return dist
+
+
+def minmax_tanimoto(vector, matrix) -> np.ndarray:
+    """Tanimoto between `vector` and each row of `matrix`, as sum(min)/sum(max).
+
+    Cluster centres are means of binary fingerprints, so their values are fractional; this is the usual
+    extension of Tanimoto to such vectors and gives the same number as the binary one for 0/1 input.
+    """
+    low = np.minimum(vector, matrix).sum(axis=1)
+    high = np.maximum(vector, matrix).sum(axis=1)
+    return np.divide(low, high, out=np.zeros(len(high), dtype=float), where=high > 0)
+
+
+def _tanimoto_to_one(bits, counts, i) -> np.ndarray:
+    """Binary Tanimoto similarity of every row of `bits` to row `i` (`counts` = bits per row)."""
+    intersection = bits @ bits[i]
+    union = counts + counts[i] - intersection
+    return np.divide(intersection, union, out=np.zeros(len(bits), dtype=float), where=union > 0)
+
+
+def maxmin_pick(fingerprints, rows, k) -> np.ndarray:
+    """`k` of `rows` chosen to be as different from each other as possible (MaxMin / farthest point).
+
+    Starts from the row least like the average of them all, then repeatedly adds the row whose closest
+    already-picked molecule is the farthest away, which is what RDKit's MaxMinPicker does. Deterministic,
+    and it needs no all-pairs matrix: one row against the rest per pick.
+    """
+    rows = np.asarray(rows)
+    if k >= len(rows):
+        return np.sort(rows)
+    bits = (np.asarray(fingerprints)[rows] > 0).astype(np.int32)
+    counts = bits.sum(axis=1)
+    start = int(np.argmin(minmax_tanimoto(bits.mean(axis=0), bits)))  # the most unusual row, so no RNG
+    picked = [start]
+    closest = _tanimoto_to_one(bits, counts, start)  # similarity to the nearest picked row so far
+    for _ in range(k - 1):
+        closest[picked] = np.inf  # never pick the same row twice
+        nxt = int(np.argmin(closest))  # the row whose nearest pick is the least similar
+        picked.append(nxt)
+        closest = np.minimum(closest, _tanimoto_to_one(bits, counts, nxt))
+    return np.sort(rows[np.array(picked)])
 
 
 # --- Clustering algorithms: fingerprints -> one cluster id per row -------------------------------------
@@ -218,52 +263,168 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
     return folds
 
 
-def cluster_all_folds(labels, fingerprints, n_folds=5, algorithm="agglomerative", n_clusters=20,
-                      linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
-                      bitbirch_branching_factor=50) -> list:
-    """Cluster-held-out folds, clustering every molecule (actives and inactives).
+# The settings `cluster_all_auto` tries, in order: (test actives per fold, inactives per active).
+# Each rung halves the actives and the multiple, so the inactives asked for drop fourfold.
+CLUSTER_ALL_LADDER = ((200, 20), (100, 10), (50, 5), (25, 2.5))
 
-    PROVISIONAL: the clustering part is settled, the way clusters become folds is a placeholder.
-    1. Cluster all the molecules with `algorithm`.
-    2. Spread whole clusters over `n_folds`: biggest active count first, each cluster going to the fold with
-       the fewest actives so far (ties by fewest molecules), which keeps the folds comparable in size.
-    3. A fold's test set is every molecule of its clusters; it trains on all the others. Unlike
-       `cluster_positives`, the held-out negatives are chemically separated from training too, and every
-       molecule is tested exactly once.
 
-    `fingerprints` holds one row per molecule, in the order of `labels`. No seed: the assignment is
-    deterministic.
+def _secondary_clusters(labels, sums_of, groups, pos_floor, neg_floor):
+    """Merge clusters until every one holds `pos_floor` actives and `neg_floor` inactives.
+
+    Takes the initial clusters ({id: row indices}) and a function giving a cluster's fingerprint sums.
+    Returns the merged clusters, or None if they cannot all reach the floors (everything ends up as one).
+    """
+    groups = {cid: rows.copy() for cid, rows in groups.items()}
+    sums = {cid: sums_of(rows) for cid, rows in groups.items()}
+    n_pos = {cid: int(labels[rows].sum()) for cid, rows in groups.items()}
+    n_neg = {cid: len(rows) - n_pos[cid] for cid, rows in groups.items()}
+
+    def short_of(cid):  # below 1.0 means this cluster still fails a floor
+        return min(n_pos[cid] / pos_floor, n_neg[cid] / neg_floor)
+
+    while len(groups) > 1:
+        failing = [cid for cid in groups if short_of(cid) < 1.0]
+        if not failing:
+            return groups
+        source = min(failing, key=lambda cid: (short_of(cid), cid))  # furthest from passing goes first
+        others = [cid for cid in groups if cid != source]
+        centre = sums[source] / len(groups[source])
+        centres = np.vstack([sums[cid] / len(groups[cid]) for cid in others])
+        target = others[int(np.argmax(minmax_tanimoto(centre, centres)))]  # the closest cluster, any size
+        groups[target] = np.concatenate([groups[target], groups[source]])
+        sums[target] = sums[target] + sums[source]
+        n_pos[target] += n_pos[source]
+        n_neg[target] += n_neg[source]
+        del groups[source], sums[source], n_pos[source], n_neg[source]
+    return None  # one cluster left: no fold can have anything to train on
+
+
+def _folds_from_clusters(labels, fingerprints, initial, groups, n_test_pos, n_test_neg,
+                         max_active_share=0.5, seed=42) -> list:
+    """One fold per cluster that may be held out: its test set, and all the other clusters for training.
+
+    A cluster holding more than `max_active_share` of the file's actives never becomes a test fold, so it
+    stays in training for every fold and no fold is left with too few actives to learn from. At most one
+    cluster can hold more than half, so at most one is set aside this way.
+    """
+    rng = np.random.default_rng(seed)
+    limit = max_active_share * int(labels.sum())
+    usable = [cid for cid in sorted(groups) if int(labels[groups[cid]].sum()) <= limit]
+    folds = []
+    for cid in sorted(usable, key=lambda c: (-int(labels[groups[c]].sum()), c)):
+        rows = groups[cid]
+        pos_rows, neg_rows = rows[labels[rows] == 1], rows[labels[rows] == 0]
+        test_pos = maxmin_pick(fingerprints, pos_rows, n_test_pos)
+        test_neg = np.sort(rng.choice(neg_rows, size=n_test_neg, replace=False))
+        train_mask = np.ones(len(labels), dtype=bool)
+        train_mask[rows] = False  # the whole cluster is held out, not just the molecules being tested
+        folds.append(Fold(np.where(train_mask)[0], np.sort(np.concatenate([test_pos, test_neg])),
+                          info={"cluster": int(cid), "initial_clusters": len(set(initial[rows].tolist())),
+                                "unused_pos": len(pos_rows) - n_test_pos,
+                                "unused_neg": len(neg_rows) - n_test_neg}))
+    return folds
+
+
+def _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage, cutoff, bitbirch_threshold,
+                       bitbirch_branching_factor):
+    """Cluster every molecule once: the initial clusters, their rows, and how to sum fingerprints."""
+    initial = cluster_labels(fingerprints, algorithm, n_clusters=n_clusters, linkage=linkage, cutoff=cutoff,
+                             bitbirch_threshold=bitbirch_threshold,
+                             bitbirch_branching_factor=bitbirch_branching_factor)
+    if len(initial) != len(labels):
+        raise ValueError(f"Got {len(initial)} cluster ids for {len(labels)} molecules")
+    bits = (np.asarray(fingerprints) > 0).astype(np.int32)
+    groups = {int(cid): np.where(initial == cid)[0] for cid in np.unique(initial)}
+    return initial, groups, (lambda rows: bits[rows].sum(axis=0))
+
+
+def cluster_all_folds(labels, fingerprints, algorithm="agglomerative", n_clusters=20, linkage="average",
+                      cutoff=0.35, bitbirch_threshold=0.65, bitbirch_branching_factor=50,
+                      test_pos_per_fold=100, neg_multiple=10, max_active_share=0.5, seed=42) -> list:
+    """Cluster-held-out folds, clustering every molecule and growing the clusters until each can be a fold.
+
+    1. Cluster all the molecules with `algorithm` -> the initial clusters, each summarised by its centre
+       (the mean of its binary fingerprints).
+    2. While any cluster has fewer than `test_pos_per_fold` actives or fewer than
+       `test_pos_per_fold * neg_multiple` inactives, take the cluster furthest from passing both and merge
+       it into the closest cluster (`minmax_tanimoto` between centres), then update that centre.
+    3. What is left are the secondary clusters, every one big enough to be a fold, and nothing is thrown
+       away. Each becomes a fold, except one holding more than `max_active_share` of all the actives, which
+       is kept for training only -- so the number of folds comes from the data, not from a setting.
+    4. A fold's test set comes from its own cluster: `test_pos_per_fold` actives picked by `maxmin_pick` so
+       they are as varied as possible, plus `test_pos_per_fold * neg_multiple` inactives drawn at random
+       (`seed`). Every fold's test set is the same size and shape, so their scores compare.
+    5. A fold trains on every molecule of all the *other* secondary clusters, unchanged: the whole held-out
+       cluster stays out of training, not only the molecules being tested.
+
+    `fingerprints` holds one row per molecule, in the order of `labels`. See `cluster_all_auto_folds` for
+    the version that picks `test_pos_per_fold` and `neg_multiple` itself.
     """
     labels = np.asarray(labels).astype(int)
-    assigned = cluster_labels(fingerprints, algorithm, n_clusters=n_clusters, linkage=linkage, cutoff=cutoff,
-                              bitbirch_threshold=bitbirch_threshold,
-                              bitbirch_branching_factor=bitbirch_branching_factor)
-    if len(assigned) != len(labels):
-        raise ValueError(f"Got {len(assigned)} cluster ids for {len(labels)} molecules")
-    clusters = {int(cid): np.where(assigned == cid)[0] for cid in np.unique(assigned)}
-    if len(clusters) < n_folds:
-        raise ValueError(f"{len(clusters)} cluster(s) cannot fill {n_folds} folds: a fold takes whole "
-                         f"clusters, so ask for fewer folds or more clusters")
+    n_test_neg = int(round(test_pos_per_fold * neg_multiple))
+    for name, have, floor in (("actives", int(labels.sum()), test_pos_per_fold),
+                              ("inactives", int((labels == 0).sum()), n_test_neg)):
+        if have < 2 * floor:  # two folds is the least that leaves anything to train on
+            raise ValueError(f"Only {have:,} {name}; two folds need {2 * floor:,} ({floor:,} each). "
+                             f"Lower test_pos_per_fold or neg_multiple.")
 
-    # Largest active count first, so the folds that are hard to balance are placed while there is room
-    order = sorted(clusters, key=lambda c: (-int(labels[clusters[c]].sum()), -len(clusters[c]), c))
-    picked = [[] for _ in range(n_folds)]
-    n_pos, n_rows = np.zeros(n_folds, dtype=int), np.zeros(n_folds, dtype=int)
-    for cid in order:
-        members = clusters[cid]
-        fold = int(np.lexsort((np.arange(n_folds), n_rows, n_pos))[0])  # fewest actives, then fewest rows
-        picked[fold].append(cid)
-        n_pos[fold] += int(labels[members].sum())
-        n_rows[fold] += len(members)
-
-    folds = []
-    for fold, cids in enumerate(picked):
-        test = np.sort(np.concatenate([clusters[c] for c in cids]))
-        train_mask = np.ones(len(labels), dtype=bool)
-        train_mask[test] = False
-        folds.append(Fold(np.where(train_mask)[0], test,
-                          info={"clusters": sorted(cids), "n_clusters": len(cids)}))
+    initial, groups, sums_of = _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage,
+                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor)
+    merged = _secondary_clusters(labels, sums_of, groups, test_pos_per_fold, n_test_neg)
+    folds = [] if merged is None else _folds_from_clusters(labels, fingerprints, initial, merged,
+                                                           test_pos_per_fold, n_test_neg, max_active_share,
+                                                           seed)
+    if len(folds) < 2:
+        raise ValueError(
+            f"Only {len(folds)} fold(s) could be built: the data does not hold {test_pos_per_fold:,} actives "
+            f"and {n_test_neg:,} inactives in each of two chemically separate groups (not counting a cluster "
+            f"with over {max_active_share:.0%} of the actives, which is kept for training). Lower "
+            f"test_pos_per_fold or neg_multiple, or use method 'cluster_all_auto'.")
     return folds
+
+
+def cluster_all_auto_folds(labels, fingerprints, algorithm="agglomerative", n_clusters=20,
+                           linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
+                           bitbirch_branching_factor=50, ladder=CLUSTER_ALL_LADDER, min_folds=3,
+                           max_active_share=0.5, fallback="stratified", seed=42):
+    """`cluster_all`, trying the settings of `ladder` until enough folds come out. Works on any file size.
+
+    Each rung is (test actives per fold, inactives per active), from the most demanding down. A rung is
+    taken as soon as it gives `min_folds` folds. The molecules are clustered once and only the merging is
+    repeated, since the clustering does not depend on the rung.
+
+    If no rung reaches `min_folds`, `fallback="stratified"` returns stratified folds instead -- a plain
+    split with no chemistry held out, so its scores are not comparable with cluster folds; the JSON says so
+    under `method_info`. `fallback=None` raises instead.
+
+    Returns (folds, method_info): what was tried, what was chosen, and whether it fell back.
+    """
+    labels = np.asarray(labels).astype(int)
+    n_pos, n_neg = int(labels.sum()), int((labels == 0).sum())
+    initial, groups, sums_of = _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage,
+                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor)
+    attempts = []
+    for test_pos, multiple in ladder:
+        test_pos, n_test_neg = int(test_pos), int(round(test_pos * multiple))
+        attempt = {"test_pos_per_fold": test_pos, "neg_multiple": multiple, "test_neg_per_fold": n_test_neg}
+        if n_pos < 2 * test_pos or n_neg < 2 * n_test_neg:
+            attempts.append({**attempt, "clusters": 0, "folds": 0, "why": "not enough actives or inactives"})
+            continue
+        merged = _secondary_clusters(labels, sums_of, groups, test_pos, n_test_neg)
+        folds = [] if merged is None else _folds_from_clusters(labels, fingerprints, initial, merged,
+                                                               test_pos, n_test_neg, max_active_share, seed)
+        attempts.append({**attempt, "clusters": 0 if merged is None else len(merged), "folds": len(folds)})
+        if len(folds) >= min_folds:
+            return folds, {"method": "cluster_all", "chosen": attempt, "attempts": attempts,
+                           "initial_clusters": len(groups), "fallback": None}
+    if fallback != "stratified":
+        raise ValueError(f"No rung of the ladder gave {min_folds} folds, and no fallback was asked for. "
+                         f"Tried: {attempts}")
+    return stratified_folds(labels, n_folds=min_folds, seed=seed), {
+        "method": "stratified", "chosen": None, "attempts": attempts, "initial_clusters": len(groups),
+        "fallback": "stratified",
+        "note": f"No rung gave {min_folds} cluster-held-out folds, so these are stratified folds: no "
+                f"chemistry is held out and the scores do not compare with cluster folds."}
 
 
 METHODS = {
@@ -271,9 +432,10 @@ METHODS = {
     "stratified": stratified_folds,
     "cluster_positives": cluster_positives_folds,
     "cluster_all": cluster_all_folds,
+    "cluster_all_auto": cluster_all_auto_folds,
 }
 # Which rows a method needs fingerprints for; a method not listed here needs none
-FINGERPRINTS = {"cluster_positives": "positives", "cluster_all": "all"}
+FINGERPRINTS = {"cluster_positives": "positives", "cluster_all": "all", "cluster_all_auto": "all"}
 
 
 def restrict_positives(df, label_col, column, minimum=None, maximum=None):
@@ -371,6 +533,8 @@ def make_folds(train_path, out_dir, method="cluster_positives", smiles_col="SMIL
         df = df.drop(columns=[fingerprint_col])
     else:
         folds = fn(labels, **params)
+    # A method may return the folds alone, or (folds, what it decided) when it has choices to report
+    folds, method_info = folds if isinstance(folds, tuple) else (folds, None)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{train_path.stem}_{method}_cv"
@@ -390,6 +554,7 @@ def make_folds(train_path, out_dir, method="cluster_positives", smiles_col="SMIL
         "columns": {"smiles": smiles_col, "label": label_col, **({"fingerprint": fingerprint_col} if needs_fp else {})},
         "fingerprint_rows": fingerprint_rows,
         "positive_filter": positive_filter,
+        "method_info": method_info,
         "nrows": nrows,
         "n_rows": len(df),
         "n_pos": int(labels.sum()),

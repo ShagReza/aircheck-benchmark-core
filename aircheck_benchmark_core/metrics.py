@@ -18,13 +18,15 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-HIT_KS = (200, 100, 50)  # hit@K = number of label-1 molecules among the K highest-scored
+HIT_KS = (500, 200, 100, 50, 25)  # hit@K = number of label-1 molecules among the K highest-scored
 THRESHOLD = 0.5  # score above this -> predicted 1 (only for precision, recall, specificity, accuracy)
 
 
 def hit_metrics(labels, scores, hit_ks=HIT_KS, **_) -> dict:
+    """hit@K per K. NaN where K is more than the split has rows: taking the top K of fewer than K
+    molecules is every molecule, so the number would say nothing about the ranking."""
     top = np.argsort(-scores, kind="stable")
-    return {f"hit@{k}": int(labels[top[:k]].sum()) for k in hit_ks}
+    return {f"hit@{k}": float(labels[top[:k]].sum()) if k <= len(labels) else float("nan") for k in hit_ks}
 
 
 def ranking_metrics(labels, scores, **_) -> dict:

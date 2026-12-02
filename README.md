@@ -6,7 +6,7 @@ the same cross-validation folds and the same metrics.
 | Module | What it holds |
 |---|---|
 | `folds.py` | fold methods (`random`, `stratified`, `cluster_positives`, `cluster_all`), clustering algorithms, `make_folds` (build + save), `load_folds` |
-| `metrics.py` | `compute_metrics` (hit@200/100/50, AUROC, PR AUC, precision, recall, specificity, accuracy), `score_predictions` |
+| `metrics.py` | `compute_metrics` (hit@500/200/100/50/25, AUROC, PR AUC, precision, recall, specificity, accuracy), `score_predictions` |
 | `report.py` | `make_report`: one report for any number of runs (methods and models) |
 | `lgbm.py` | `train_and_score`: LightGBM on any model's embeddings (needs `lightgbm`) |
 | `cli.py` | the `aircheck-bench` command: `make-folds`, `score`, `report` |
@@ -40,14 +40,35 @@ Writes, in `--out`:
 | `random` | a random slice of the rows |
 | `stratified` | a random slice that keeps the active rate |
 | `cluster_positives` | whole clusters of **actives**, plus a random share of the inactives |
-| `cluster_all` | whole clusters of **all** molecules, so each molecule is tested exactly once |
+| `cluster_all` | one whole cluster of **all** molecules per fold, at a fold size you choose |
+| `cluster_all_auto` | `cluster_all`, choosing the fold size itself; falls back to `stratified` |
 
 `cluster_positives` reproduces `cv_method: 'cluster'` in `ml-pipeline-aircheck` (`_build_cluster_folds`) and
 the forks' `cluster_cv_folds.ipynb`; it was called `cluster` until core 0.2.0, and its defaults are the
-pipeline's except `--n-folds` (5 here, 10 there). `cluster_all` is new and its fold layout is provisional.
-A fold takes whole clusters, so there can never be more folds than clusters: asking for more gives fewer.
+pipeline's except `--n-folds` (5 here, 10 there). A fold takes whole clusters, so there can never be more
+folds than clusters: asking for more gives fewer.
 
-**Clustering**, for both cluster methods, on the `--fingerprint-col` (default `ECFP4`) read as binary:
+**`cluster_all`** clusters every molecule, then merges the cluster furthest from usable into its closest
+neighbour until each holds `--test-pos-per-fold` actives and `--neg-multiple` times that many inactives.
+Each surviving cluster is one fold: it is tested on that many actives (picked by MaxMin, so they are as
+varied as possible) and inactives from its own cluster, and trains on all the other clusters. The fold count
+comes from the data, not `--n-folds`.
+
+Merging concentrates, and holding out an active-rich cluster can leave its fold with almost no actives to
+train on (103 of 2,153, on PGK2). So a cluster with more than `--max-active-share` (0.5) of the actives is
+training-only, never held out — at most one cluster can be, and every fold then keeps at least half the
+actives.
+
+**`cluster_all_auto`** picks the fold size: it tries 200 actives ×20 inactives, then 100 ×10, 50 ×5, 25 ×2.5,
+and takes the first rung giving `--min-folds` (3) folds. Each rung asks a quarter of the inactives of the one
+before, so a small or lopsided file still yields folds. Clustering runs once; only the merging repeats.
+
+If no rung works it returns **`stratified`** folds (`--fallback none` raises). Those hold out no chemistry, so
+they are an easier test and must not be compared with cluster folds. `method_info` in the JSON records the
+rung chosen, every rung tried, and any fallback — worth checking, since a low rung means small test sets and
+`hit@200` needs far more than 200 rows.
+
+**Clustering**, for all three cluster methods, on the `--fingerprint-col` (default `ECFP4`) read as binary:
 
 | `--algorithm` | Number of clusters | Its settings |
 |---|---|---|
@@ -85,6 +106,9 @@ Predictions file (CSV or parquet, one row per molecule):
 | `LABEL` | 0/1 |
 | `score` | higher = more likely a hit. Empty = the model could not score it (e.g. invalid SMILES): ranked last, counted in `n_unscored` |
 | `row` | optional: row in the folds CSV (CV) or the test file. Needed for `--folds` |
+
+`hit@K` is NaN (shown as `—`) where the split has fewer than K rows, since the top K of fewer than K
+molecules is all of them and the count would say nothing; `--hit-ks` chooses the K values.
 
 Other columns (SMILES, pred, rank, ...) are ignored, so the forks' current `predictions.csv` files can be
 scored as they are. The output has one row per split, plus `cv_mean` and `cv_std` over the folds. With
@@ -132,7 +156,8 @@ add it to `METRIC_GROUPS`. It appears in every `compute_metrics` result and in `
 ## Add a fold method
 
 Write a function in `folds.py` that takes `labels` (plus its settings, with defaults) and returns a list of
-`Fold(train, test)`, then add it to `METHODS`. It becomes available as `--method <name>`. A method that needs
+`Fold(train, test)` — or `(folds, dict)` when it makes choices worth reporting, which land in the JSON as
+`method_info` — then add it to `METHODS`. It becomes available as `--method <name>`. A method that needs
 fingerprints takes them as its second argument and is listed in `FINGERPRINTS` as needing them for the
 `"positives"` or for `"all"` rows.
 
