@@ -46,7 +46,9 @@ Writes, in `--out`:
 `cluster_positives` reproduces `cv_method: 'cluster'` in `ml-pipeline-aircheck` (`_build_cluster_folds`) and
 the forks' `cluster_cv_folds.ipynb`; it was called `cluster` until core 0.2.0, and its defaults are the
 pipeline's except `--n-folds` (5 here, 10 there). A fold takes whole clusters, so there can never be more
-folds than clusters: asking for more gives fewer.
+folds than clusters: asking for more gives fewer. Full description:
+[cluster_positives.md](aircheck_benchmark_core/cluster_positives.md), and
+[cluster_all.md](aircheck_benchmark_core/cluster_all.md) for the other two.
 
 **`cluster_all`** clusters every molecule, then merges the cluster furthest from usable into its closest
 neighbour until each holds `--test-pos-per-fold` actives and `--neg-multiple` times that many inactives.

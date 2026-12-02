@@ -194,7 +194,7 @@ def cluster_labels(X, algorithm="agglomerative", **settings) -> np.ndarray:
 def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomerative", n_clusters=20,
                             linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
                             bitbirch_branching_factor=50, test_pos_per_fold=100, test_neg_fraction=0.25,
-                            seed=42) -> list:
+                            max_active_share=0.5, seed=42):
     """Cluster-held-out folds, clustering the actives only.
 
     1. Cluster only the positives (`algorithm`, by default agglomerative into `n_clusters` groups).
@@ -205,6 +205,12 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
        can repeat across folds); the remaining negatives are used for training.
     4. Up to `n_folds` folds are built, stopping early when unused clusters run out: a fold always takes
        whole clusters, so there can never be more folds than clusters.
+    5. A cluster holding more than `max_active_share` of all the actives is never used for a test set, so
+       its actives stay in every fold's training set. Without it, the fold taking that cluster -- the
+       largest is taken first -- would train on almost no actives. `max_active_share=1.0` turns the rule
+       off, which is what `ml-pipeline-aircheck` did.
+
+    Returns (folds, what the rule excluded).
 
     `fingerprints` holds one row per positive only (in the order of the positives in `labels`).
     Defaults are those of ml-pipeline-aircheck, except n_folds (10 there).
@@ -220,9 +226,13 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
     if len(assigned) != len(pos_idx):
         raise ValueError(f"Got {len(assigned)} cluster ids for {len(pos_idx)} positives")
     cluster_to_pos = {cid: pos_idx[assigned == cid] for cid in np.unique(assigned)}
+    limit = max_active_share * len(pos_idx)
+    too_big = sorted(int(cid) for cid, members in cluster_to_pos.items() if len(members) > limit)
+    excluded = {"excluded_clusters": too_big,
+                "excluded_actives": sum(len(cluster_to_pos[cid]) for cid in too_big)}
 
     rng = np.random.default_rng(seed)
-    unused = set(cluster_to_pos)
+    unused = set(cluster_to_pos) - set(too_big)  # never a test set, so always in training
     groups = []  # (test positives, excluded positives, cluster ids) per fold
     while len(groups) < n_folds:
         available = sorted(((c, cluster_to_pos[c]) for c in unused), key=lambda x: len(x[1]), reverse=True)
@@ -247,7 +257,9 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
         for cid in selected:
             unused.discard(cid)
     if not groups:
-        raise ValueError("No folds could be built from the clusters; try a smaller test_pos_per_fold")
+        raise ValueError(f"No folds could be built from the clusters; try a smaller test_pos_per_fold"
+                         + (f" ({len(too_big)} cluster(s) with over {max_active_share:.0%} of the actives "
+                            f"were kept for training only)" if too_big else ""))
 
     rng = np.random.default_rng(seed)  # ml-pipeline-aircheck uses a fresh RNG with the same seed for the negatives
     n_test_neg = int(round(len(neg_idx) * test_neg_fraction))
@@ -260,7 +272,7 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
         folds.append(Fold(np.where(train_mask)[0], np.sort(np.concatenate([test_pos, test_neg])),
                           info={"clusters": [int(c) for c in selected],
                                 "held_out_pos": len(excluded_pos) - len(test_pos)}))
-    return folds
+    return folds, {"method": "cluster_positives", "clusters": len(cluster_to_pos), **excluded}
 
 
 # The settings `cluster_all_auto` tries, in order: (test actives per fold, inactives per active).

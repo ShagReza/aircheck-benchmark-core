@@ -101,12 +101,15 @@ def main(argv=None):
                            pos_filter_col=args.pos_filter_col, pos_filter_min=args.pos_filter_min,
                            pos_filter_max=args.pos_filter_max, **params)
         info = json.loads(paths["info"].read_text())
-        if info.get("method_info"):
-            mi = info["method_info"]
-            for a in mi["attempts"]:
-                print(f"  tried {a['test_pos_per_fold']} actives and at least {a['neg_floor']} inactives "
-                      f"per cluster -> {a['clusters']} cluster(s), {a['folds']} fold(s)")
+        mi = info.get("method_info") or {}
+        for a in mi.get("attempts", []):
+            print(f"  tried {a['test_pos_per_fold']} actives and at least {a['neg_floor']} inactives "
+                  f"per cluster -> {a['clusters']} cluster(s), {a['folds']} fold(s)")
+        if "attempts" in mi:
             print(f"  -> {mi['note'] if mi['fallback'] else 'using ' + str(mi['chosen'])}")
+        if mi.get("excluded_clusters"):
+            print(f"  kept for training only: cluster(s) {mi['excluded_clusters']} with "
+                  f"{mi['excluded_actives']:,} actives (over {info['settings']['max_active_share']:.0%})")
         if info["positive_filter"]:
             pf = info["positive_filter"]
             print(f"Actives filter on {pf['column']} (min={pf['min']}, max={pf['max']}): "
