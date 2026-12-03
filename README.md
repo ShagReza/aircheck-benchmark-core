@@ -12,6 +12,7 @@ the same cross-validation folds and the same metrics.
 | `cli.py` | the `aircheck-bench` command: `make-folds`, `score`, `report` |
 | `umap_folds.py` | draw the folds of several methods on one UMAP, to compare them (needs `[umap]`) |
 | `hit_curves.py` | draw hit@K curves from prediction files, for the test set or per fold (needs `[plots]`) |
+| `cluster_recovery.py` | how many distinct chemotypes a model's top K holds, for the test set |
 
 ## Install
 
@@ -149,6 +150,42 @@ random line and a cloud of shuffled runs, which shows how much of a lead over ra
 
 A file with no `split` column is drawn as one panel named `test`; one with fold splits gives a panel
 per fold. The split column itself must be called `split`.
+
+### Chemotype recovery
+
+Fifty hits from one scaffold are one lead series; ten hits from ten scaffolds are ten. `hit@K` cannot
+tell them apart, so this clusters the test file's **actives** and counts how many of those clusters
+appear among the hits in the top K:
+
+```bash
+python -m aircheck_benchmark_core.cluster_recovery --test test.parquet --out recovery/ \
+    "MMELON fine-tuned=run1/predictions.csv" "MAMMAL=run2/predictions.csv"
+```
+```
+ model  hit@200  recovered@200
+ broad    200.0           77.0     <- 77 chemotypes
+narrow    200.0            1.0     <- the same 200 hits, all one chemotype
+```
+Only the actives are clustered, so it is cheap, and the clustering is done once and shared by every
+prediction file, so the models are compared on the same chemotypes. Writes `cluster_recovery.csv`
+(hit@K, recovered@K, recovered_frac@K per model), `cluster_recovery.json` (the clustering, for the
+record) and, with `--plot`, `cluster_recovery.png`.
+
+| Option | What it does | Default |
+|---|---|---|
+| `NAME=PATH` | one per model, repeated | required |
+| `--test` | the test file, for the labels and the fingerprints | required |
+| `--algorithm` | `butina`, `agglomerative` or `bitbirch`, with the same settings as cluster folds (`--cutoff`, `--n-clusters`, `--linkage`, `--bitbirch-*`) | `butina` |
+| `--split` | which split of the predictions to score | `test` |
+| `--hit-ks` | the K values | 500 200 100 50 25 |
+| `--label-col` / `--score-col` / `--fingerprint-col` | column names | `LABEL` / `score` / `ECFP4` |
+| `--nrows` | use only the first N rows of the test file | all |
+| `--plot` | also draw the recovery curves (needs `[plots]`) | off |
+
+Predictions are lined up with the test file by their `row` column, or by position when there is none.
+**For the final test set only:** a cluster fold holds out whole clusters by construction, so every
+model would score 1 or 2 and the number would describe the fold maker, not the model. And since the
+score depends on the clustering, use it to rank models on one clustering, not as a number on its own.
 
 ## Score predictions
 
