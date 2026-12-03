@@ -133,7 +133,22 @@ python -m aircheck_benchmark_core.hit_curves --out curves/ --max-k 500 \
 It reads the same prediction files as `aircheck-bench score` and calls the same `metrics.hit_curve`
 that `hit@K` is read off, so a curve and a table can never disagree. Each panel carries the straight
 random line and a cloud of shuffled runs, which shows how much of a lead over random is luck. Writes
-`hit_curve.png` and `hit_curve.csv`.
+`hit_curve.png` and `hit_curve.csv` (split, model, K, hit@K, random).
+
+| Option | What it does | Default |
+|---|---|---|
+| `NAME=PATH` | one per model, repeated; the name is the legend entry | required |
+| `--out` | folder for the picture and the CSV | `hit_curves` |
+| `--split` | only these splits, e.g. `--split test` or `--split fold0 fold1` | every split in the files |
+| `--max-k` | cut the x axis at this K | the whole file |
+| `--label-col` / `--score-col` | column names, matched exactly (case-sensitive) | `LABEL` / `score` |
+| `--random-runs` | shuffled runs behind each panel; `0` leaves the cloud out (faster on a big file) | 200 |
+| `--seed` | seed for those shuffles | 42 |
+| `--no-hits-in-legend` | drop the "12 of 95 @500" counts from the legend | off |
+| `--title` | figure title | `hit@K` |
+
+A file with no `split` column is drawn as one panel named `test`; one with fold splits gives a panel
+per fold. The split column itself must be called `split`.
 
 ## Score predictions
 
