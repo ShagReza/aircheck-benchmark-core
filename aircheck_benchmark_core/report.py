@@ -20,10 +20,11 @@ import pandas as pd
 
 from . import __version__
 from .folds import read_columns
-from .metrics import HIT_KS, read_predictions, score_predictions
+from .metrics import BEDROC_ALPHA, HIT_KS, read_predictions, score_predictions
 
-TABLE_METRICS = [*(f"hit@{k}" for k in HIT_KS), "rocauc", "pr_auc"]  # the columns shown in the report
-HEADERS = {"rocauc": "AUROC", "pr_auc": "PR AUC"}
+# The columns shown in the report; every other metric is in the summary CSV beside it
+TABLE_METRICS = [*(f"hit@{k}" for k in HIT_KS), f"bedroc_a{BEDROC_ALPHA:g}", "rocauc", "pr_auc"]
+HEADERS = {"rocauc": "AUROC", "pr_auc": "PR AUC", f"bedroc_a{BEDROC_ALPHA:g}": "BEDROC"}
 DASH = "—"
 
 
@@ -54,13 +55,15 @@ def _md_table(header, rows) -> str:
 def _fmt(value, metric) -> str:
     if value is None or pd.isna(value):
         return DASH
-    return f"{value:.0f}" if metric.startswith("hit@") else f"{value:.3f}"
+    if metric.startswith("hit@"):
+        return f"{value:.0f}"
+    return f"{value:.1f}" if metric.startswith("ef@") else f"{value:.3f}"
 
 
 def _fmt_cv(mean, std, metric) -> str:
     if mean is None or pd.isna(mean):
         return DASH
-    digits = 1 if metric.startswith("hit@") else 3
+    digits = 1 if metric.startswith(("hit@", "ef@")) else 3
     return f"{mean:.{digits}f}" if pd.isna(std) else f"{mean:.{digits}f} ± {std:.{digits}f}"
 
 

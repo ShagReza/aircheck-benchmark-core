@@ -6,7 +6,7 @@ the same cross-validation folds and the same metrics.
 | Module | What it holds |
 |---|---|
 | `folds.py` | fold methods (`random`, `stratified`, `cluster_positives`, `cluster_all`), clustering algorithms, `make_folds` (build + save), `load_folds` |
-| `metrics.py` | `compute_metrics` (hit@500/200/100/50/25, AUROC, PR AUC, precision, recall, specificity, accuracy), `score_predictions` |
+| `metrics.py` | `compute_metrics` (hit@K and ef@K for K = 500/200/100/50/25, BEDROC, AUROC, PR AUC, MCC, precision, recall, specificity, accuracy), `score_predictions` |
 | `report.py` | `make_report`: one report for any number of runs (methods and models) |
 | `lgbm.py` | `train_and_score`: LightGBM on any model's embeddings (needs `lightgbm`) |
 | `cli.py` | the `aircheck-bench` command: `make-folds`, `score`, `report` |
@@ -134,6 +134,14 @@ Predictions file (CSV or parquet, one row per molecule):
 | `LABEL` | 0/1 |
 | `score` | higher = more likely a hit. Empty = the model could not score it (e.g. invalid SMILES): ranked last, counted in `n_unscored` |
 | `row` | optional: row in the folds CSV (CV) or the test file. Needed for `--folds` |
+
+`ef@K` is the enrichment factor, `(hit@K / K) / (actives / rows)`: 1.0 is random, higher is better.
+Prefer it to `hit@K` when comparing folds, because cluster folds differ a lot in active rate and
+`hit@K` does not account for that. `bedroc_a20` weighs the whole ranking with the front counting most
+(1.0 perfect, 0.0 worst, random well below 0.5 and lower the rarer the actives). `mcc` is the one
+threshold metric that stays honest on an imbalanced split: an all-zeros model scores 0.0 there and
+0.997 on accuracy. The report shows hit@K, BEDROC, AUROC and PR AUC; every metric is in the
+`_summary.csv` beside it.
 
 `hit@K` is NaN (shown as `—`) where the split has fewer than K rows, since the top K of fewer than K
 molecules is all of them and the count would say nothing; `--hit-ks` chooses the K values.
