@@ -11,6 +11,7 @@ the same cross-validation folds and the same metrics.
 | `lgbm.py` | `train_and_score`: LightGBM on any model's embeddings (needs `lightgbm`) |
 | `cli.py` | the `aircheck-bench` command: `make-folds`, `score`, `report` |
 | `umap_folds.py` | draw the folds of several methods on one UMAP, to compare them (needs `[umap]`) |
+| `hit_curves.py` | draw hit@K curves from prediction files, for the test set or per fold (needs `[plots]`) |
 
 ## Install
 
@@ -118,6 +119,21 @@ this is slow on a big file and deliberately separate from making folds.
 
 `aircheck_benchmark_core/sample_umap_all_methods_overview.png` is an example of that last picture, and
 `sample_cluster_all_auto_cv_folds.json` beside it an example fold file.
+
+### Seeing the ranking
+
+`hit@K` at a handful of K is a few points on a curve; this draws the whole thing, for the final test
+set or one panel per fold:
+
+```bash
+pip install -e '.[plots]'
+python -m aircheck_benchmark_core.hit_curves --out curves/ --max-k 500 \
+    "MMELON fine-tuned=run1/predictions.csv" "MAMMAL=run2/predictions.csv"
+```
+It reads the same prediction files as `aircheck-bench score` and calls the same `metrics.hit_curve`
+that `hit@K` is read off, so a curve and a table can never disagree. Each panel carries the straight
+random line and a cloud of shuffled runs, which shows how much of a lead over random is luck. Writes
+`hit_curve.png` and `hit_curve.csv`.
 
 ## Score predictions
 

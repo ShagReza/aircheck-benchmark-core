@@ -23,6 +23,20 @@ THRESHOLD = 0.5  # score above this -> predicted 1 (only for precision, recall, 
 BEDROC_ALPHA = 20.0  # BEDROC weight: 80% of the score comes from the first 100/alpha % of the ranking
 
 
+def hit_curve(labels, scores):
+    """The whole hit@K curve: (K, hit@K, hit@K of a random ranking), one entry per K from 1 to rows.
+
+    hit@K is the running count of actives down the ranking, so the curve holds every K at once and
+    `hit_metrics` just reads its values at HIT_KS off it -- the curve and the table can never disagree.
+    The random line is the straight K * (actives / rows), what you would get by shuffling.
+    """
+    labels, scores = np.asarray(labels).astype(int), np.asarray(scores, dtype=float)
+    order = np.argsort(-scores, kind="stable")  # stable: ties keep file order, so runs are reproducible
+    k = np.arange(1, len(labels) + 1)
+    rate = labels.sum() / len(labels) if len(labels) else 0.0
+    return k, np.cumsum(labels[order]), k * rate
+
+
 def hit_metrics(labels, scores, hit_ks=HIT_KS, **_) -> dict:
     """hit@K (actives among the K highest-scored) and ef@K, the enrichment factor.
 
@@ -33,12 +47,12 @@ def hit_metrics(labels, scores, hit_ks=HIT_KS, **_) -> dict:
     Both are NaN where K is more than the split has rows: the top K of fewer than K molecules is every
     molecule, so the number would say nothing about the ranking. ef@K is also NaN without actives.
     """
-    top = np.argsort(-scores, kind="stable")
+    _, hits, _ = hit_curve(labels, scores)
     rate = labels.sum() / len(labels) if len(labels) else 0.0
     out = {}
     for k in hit_ks:
-        out[f"hit@{k}"] = float(labels[top[:k]].sum()) if k <= len(labels) else float("nan")
-        out[f"ef@{k}"] = out[f"hit@{k}"] / k / rate if k <= len(labels) and rate else float("nan")
+        out[f"hit@{k}"] = float(hits[k - 1]) if k <= len(hits) else float("nan")
+        out[f"ef@{k}"] = out[f"hit@{k}"] / k / rate if k <= len(hits) and rate else float("nan")
     return out
 
 

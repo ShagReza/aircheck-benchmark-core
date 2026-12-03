@@ -11,9 +11,11 @@ requires-python = ">=3.10"
 # No version pins: this package is installed into every model's own environment
 dependencies = ["numpy", "pandas", "pyarrow", "scikit-learn"]
 
-# lgbm.py needs lightgbm, umap_folds.py needs umap-learn, and --algorithm bitbirch needs bitbirch
+# lgbm.py needs lightgbm, the plot modules need matplotlib, umap_folds.py also umap-learn,
+# and --algorithm bitbirch needs bitbirch
 [project.optional-dependencies]
 lgbm = ["lightgbm"]
+plots = ["matplotlib"]
 umap = ["umap-learn", "matplotlib"]
 bitbirch = ["bitbirch @ git+https://github.com/mqcomplab/bitbirch"]
 
