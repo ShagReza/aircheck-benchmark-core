@@ -80,14 +80,15 @@ rung chosen, every rung tried, and any fallback — worth checking, since a low 
 |---|---|---|
 | `agglomerative` (default) | exactly `--n-clusters` | `--n-clusters` 20, `--linkage` average |
 | `butina` | decided by the data | `--cutoff` 0.35 (Tanimoto distance: lower = tighter, more clusters) |
-| `bitbirch` | decided by the data | `--bitbirch-threshold` 0.65 (higher = tighter, more clusters), `--bitbirch-branching-factor` 50 |
+| `bitbirch` | decided by the data | `--bitbirch-threshold` 0.65 (higher = tighter, more clusters), `--bitbirch-branching-factor` 50, `--bitbirch-merge` `diameter` |
 
 `--n-clusters` 20 comes from `cluster_positives`, which clusters only the actives. The `cluster_all` methods
 cluster everything, so they usually want more — 60 or above on the files tested here.
 
 The first two build an all-pairs distance matrix and raise a `MemoryError` naming the size past
 `folds.MAX_PAIRWISE_GB` (8 GB), so use `bitbirch` above that. `bitbirch` needs
-`pip install git+https://github.com/mqcomplab/bitbirch` and is untested so far.
+`pip install git+https://github.com/mqcomplab/bitbirch` (or `pip install -e '.[bitbirch]'`). `bitbirch` needs no distance matrix but does need a float32 copy of the fingerprints
+(about 4 bytes per bit per molecule, so ~3.8 GB for 460,000 x 2,048 bits).
 
 **Keeping only the strong actives**, for any method. Off unless you name a column:
 ```bash
@@ -114,6 +115,9 @@ Training molecules are grey and test molecules blue, dark for actives and light 
 actives a cluster held out but did not test in orange. It writes one picture per fold, one per method and
 one with everything, plus `umap.csv` and the fold files themselves. UMAP is fitted on every molecule, so
 this is slow on a big file and deliberately separate from making folds.
+
+`aircheck_benchmark_core/sample_umap_all_methods_overview.png` is an example of that last picture, and
+`sample_cluster_all_auto_cv_folds.json` beside it an example fold file.
 
 ## Score predictions
 

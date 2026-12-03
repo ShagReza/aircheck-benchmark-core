@@ -146,26 +146,39 @@ def cluster_butina(X, cutoff=0.35, **_) -> np.ndarray:
     return labels
 
 
-def cluster_bitbirch(X, bitbirch_threshold=0.65, bitbirch_branching_factor=50, **_) -> np.ndarray:
+def cluster_bitbirch(X, bitbirch_threshold=0.65, bitbirch_branching_factor=50,
+                     bitbirch_merge="diameter", **_) -> np.ndarray:
     """BitBIRCH: builds a tree in one pass, so it needs no n x n distance matrix and scales to the
     whole file. Needs the `bitbirch` package (`pip install git+https://github.com/mqcomplab/bitbirch`).
 
-    UNTESTED: bitbirch is not installed in our environments yet, so this path has never been run.
+    `bitbirch_threshold` is a Tanimoto *similarity*, so a higher value makes tighter, smaller and
+    therefore more clusters. `bitbirch_merge` is the package's merge criterion ("diameter", "radius",
+    "tolerance" or "tolerance_tough"); it has to be set before fitting, as the package keeps it in a
+    module-level function.
     """
     try:
-        from bitbirch.bitbirch import BitBirch
+        from bitbirch import bitbirch as bb
     except ImportError as exc:  # pragma: no cover - depends on an optional package
         raise ImportError("The 'bitbirch' algorithm needs the bitbirch package: "
                           "pip install git+https://github.com/mqcomplab/bitbirch") from exc
 
-    X = (np.asarray(X) > 0).astype(np.uint8)
-    model = BitBirch(threshold=bitbirch_threshold, branching_factor=bitbirch_branching_factor)
+    bb.set_merge(bitbirch_merge)
+    if not hasattr(bb, "merge_accept"):
+        raise ValueError(f"bitbirch does not know the merge criterion '{bitbirch_merge}'; "
+                         "choose from diameter, radius, tolerance, tolerance_tough")
+    # float32, not uint8: bitbirch keeps each cluster's column sums in the input's own dtype and
+    # squares them, so a small integer type silently wraps around once a cluster passes ~255
+    # molecules and the clustering comes out wrong (checked: uint8 gave ARI 0.12 against float32 on
+    # 6,459 PGK2 molecules, with 4,213 overflow warnings). float32 gives cluster for cluster the same
+    # answer as int64 at half the memory, which matters because this is the algorithm for big files.
+    X = (np.asarray(X) > 0).astype(np.float32)
+    model = bb.BitBirch(threshold=bitbirch_threshold, branching_factor=bitbirch_branching_factor)
     model.fit(X)
-    if hasattr(model, "labels_"):
-        return np.asarray(model.labels_)
-    labels = np.full(len(X), -1)  # older versions only list the row ids of each cluster
+    labels = np.full(len(X), -1)
     for cluster_id, rows in enumerate(model.get_cluster_mol_ids()):
         labels[np.asarray(rows, dtype=int)] = cluster_id
+    if (labels == -1).any():  # pragma: no cover - would mean bitbirch lost rows
+        raise RuntimeError(f"bitbirch left {(labels == -1).sum():,} of {len(X):,} molecules unclustered")
     return labels
 
 
@@ -193,7 +206,8 @@ def cluster_labels(X, algorithm="agglomerative", **settings) -> np.ndarray:
 
 def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomerative", n_clusters=20,
                             linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
-                            bitbirch_branching_factor=50, test_pos_per_fold=100, test_neg_fraction=0.25,
+                            bitbirch_branching_factor=50, bitbirch_merge="diameter",
+                            test_pos_per_fold=100, test_neg_fraction=0.25,
                             max_active_share=0.5, test_pos_pick="random", seed=42):
     """Cluster-held-out folds, clustering the actives only.
 
@@ -227,7 +241,8 @@ def cluster_positives_folds(labels, fingerprints, n_folds=5, algorithm="agglomer
 
     assigned = cluster_labels(fingerprints, algorithm, n_clusters=n_clusters, linkage=linkage, cutoff=cutoff,
                               bitbirch_threshold=bitbirch_threshold,
-                              bitbirch_branching_factor=bitbirch_branching_factor)
+                              bitbirch_branching_factor=bitbirch_branching_factor,
+                              bitbirch_merge=bitbirch_merge)
     if len(assigned) != len(pos_idx):
         raise ValueError(f"Got {len(assigned)} cluster ids for {len(pos_idx)} positives")
     cluster_to_pos = {cid: pos_idx[assigned == cid] for cid in np.unique(assigned)}
@@ -362,11 +377,12 @@ def _folds_from_clusters(labels, fingerprints, initial, groups, pos_floor, max_a
 
 
 def _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage, cutoff, bitbirch_threshold,
-                       bitbirch_branching_factor):
+                       bitbirch_branching_factor, bitbirch_merge):
     """Cluster every molecule once: the initial clusters, their rows, and how to sum fingerprints."""
     initial = cluster_labels(fingerprints, algorithm, n_clusters=n_clusters, linkage=linkage, cutoff=cutoff,
                              bitbirch_threshold=bitbirch_threshold,
-                             bitbirch_branching_factor=bitbirch_branching_factor)
+                             bitbirch_branching_factor=bitbirch_branching_factor,
+                             bitbirch_merge=bitbirch_merge)
     if len(initial) != len(labels):
         raise ValueError(f"Got {len(initial)} cluster ids for {len(labels)} molecules")
     bits = (np.asarray(fingerprints) > 0).astype(np.int32)
@@ -376,7 +392,8 @@ def _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage, cut
 
 def cluster_all_folds(labels, fingerprints, algorithm="agglomerative", n_clusters=20, linkage="average",
                       cutoff=0.35, bitbirch_threshold=0.65, bitbirch_branching_factor=50,
-                      test_pos_per_fold=100, neg_multiple=10, max_active_share=0.5, seed=42) -> list:
+                      bitbirch_merge="diameter", test_pos_per_fold=100, neg_multiple=10,
+                      max_active_share=0.5, seed=42) -> list:
     """Cluster-held-out folds, clustering every molecule and growing the clusters until each can be a fold.
 
     1. Cluster all the molecules with `algorithm` -> the initial clusters, each summarised by its centre
@@ -407,7 +424,8 @@ def cluster_all_folds(labels, fingerprints, algorithm="agglomerative", n_cluster
                              f"Lower test_pos_per_fold or neg_multiple.")
 
     initial, groups, sums_of = _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage,
-                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor)
+                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor,
+                                                  bitbirch_merge)
     merged = _secondary_clusters(labels, sums_of, groups, test_pos_per_fold, n_test_neg)
     folds, details = ([], {}) if merged is None else _folds_from_clusters(
         labels, fingerprints, initial, merged, test_pos_per_fold, max_active_share)
@@ -425,7 +443,8 @@ def cluster_all_folds(labels, fingerprints, algorithm="agglomerative", n_cluster
 
 def cluster_all_auto_folds(labels, fingerprints, algorithm="agglomerative", n_clusters=20,
                            linkage="average", cutoff=0.35, bitbirch_threshold=0.65,
-                           bitbirch_branching_factor=50, ladder=CLUSTER_ALL_LADDER, min_folds=3,
+                           bitbirch_branching_factor=50, bitbirch_merge="diameter",
+                           ladder=CLUSTER_ALL_LADDER, min_folds=3,
                            max_active_share=0.5, fallback="stratified", seed=42):
     """`cluster_all`, trying the settings of `ladder` until enough folds come out. Works on any file size.
 
@@ -442,7 +461,8 @@ def cluster_all_auto_folds(labels, fingerprints, algorithm="agglomerative", n_cl
     labels = np.asarray(labels).astype(int)
     n_pos, n_neg = int(labels.sum()), int((labels == 0).sum())
     initial, groups, sums_of = _cluster_all_setup(labels, fingerprints, algorithm, n_clusters, linkage,
-                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor)
+                                                  cutoff, bitbirch_threshold, bitbirch_branching_factor,
+                                                  bitbirch_merge)
     attempts = []
     for test_pos, multiple in ladder:
         test_pos, n_test_neg = int(test_pos), int(round(test_pos * multiple))

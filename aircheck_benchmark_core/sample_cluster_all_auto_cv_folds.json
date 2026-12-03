@@ -1,0 +1,145 @@
+{
+  "core_version": "0.2.0",
+  "created": "2026-12-02T21:51:48+00:00",
+  "method": "cluster_all_auto",
+  "settings": {
+    "algorithm": "agglomerative",
+    "n_clusters": 20,
+    "linkage": "average",
+    "cutoff": 0.35,
+    "bitbirch_threshold": 0.65,
+    "bitbirch_branching_factor": 50,
+    "ladder": [
+      [
+        200,
+        20
+      ],
+      [
+        100,
+        10
+      ],
+      [
+        50,
+        5
+      ],
+      [
+        25,
+        2.5
+      ]
+    ],
+    "min_folds": 3,
+    "max_active_share": 0.5,
+    "fallback": "stratified",
+    "seed": 42
+  },
+  "train_file": "data/train.parquet",
+  "train_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "columns": {
+    "smiles": "SMILES",
+    "label": "LABEL",
+    "fingerprint": "ECFP4"
+  },
+  "fingerprint_rows": "all",
+  "positive_filter": null,
+  "method_info": {
+    "method": "cluster_all",
+    "chosen": {
+      "test_pos_per_fold": 50,
+      "neg_multiple": 5,
+      "neg_floor": 250
+    },
+    "attempts": [
+      {
+        "test_pos_per_fold": 200,
+        "neg_multiple": 20,
+        "neg_floor": 4000,
+        "clusters": 0,
+        "folds": 0,
+        "why": "not enough actives or inactives"
+      },
+      {
+        "test_pos_per_fold": 100,
+        "neg_multiple": 10,
+        "neg_floor": 1000,
+        "clusters": 2,
+        "folds": 1
+      },
+      {
+        "test_pos_per_fold": 50,
+        "neg_multiple": 5,
+        "neg_floor": 250,
+        "clusters": 4,
+        "folds": 3
+      }
+    ],
+    "initial_clusters": 20,
+    "secondary_clusters": 4,
+    "fallback": null,
+    "test_pos_used": 95,
+    "training_only_clusters": [
+      1,
+      18
+    ],
+    "training_only_actives": 1680
+  },
+  "nrows": null,
+  "n_rows": 6459,
+  "n_pos": 2153,
+  "n_folds": 3,
+  "folds": [
+    {
+      "fold": 0,
+      "train": 4254,
+      "test": 2025,
+      "train_pos": 1878,
+      "train_neg": 2376,
+      "test_pos": 95,
+      "test_neg": 1930,
+      "clusters": [
+        0,
+        3,
+        4,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        14,
+        15,
+        17,
+        19
+      ],
+      "unused_pos": 180
+    },
+    {
+      "fold": 1,
+      "train": 5142,
+      "test": 1309,
+      "train_pos": 2050,
+      "train_neg": 3092,
+      "test_pos": 95,
+      "test_neg": 1214,
+      "clusters": [
+        5
+      ],
+      "unused_pos": 8
+    },
+    {
+      "fold": 2,
+      "train": 5688,
+      "test": 771,
+      "train_pos": 2058,
+      "train_neg": 3630,
+      "test_pos": 95,
+      "test_neg": 676,
+      "clusters": [
+        2,
+        13,
+        16
+      ],
+      "unused_pos": 0
+    }
+  ]
+}

@@ -11,10 +11,11 @@ requires-python = ">=3.10"
 # No version pins: this package is installed into every model's own environment
 dependencies = ["numpy", "pandas", "pyarrow", "scikit-learn"]
 
-# lgbm.py needs lightgbm and umap_folds.py needs umap-learn; nothing else in the package imports either
+# lgbm.py needs lightgbm, umap_folds.py needs umap-learn, and --algorithm bitbirch needs bitbirch
 [project.optional-dependencies]
 lgbm = ["lightgbm"]
 umap = ["umap-learn", "matplotlib"]
+bitbirch = ["bitbirch @ git+https://github.com/mqcomplab/bitbirch"]
 
 [project.scripts]
 aircheck-bench = "aircheck_benchmark_core.cli:main"

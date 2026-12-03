@@ -53,15 +53,37 @@ original exactly. With the default 0.5 the folds are identical whenever no clust
 which is the case for the AIRCHECK sets tested so far — and the JSON records `excluded_clusters`, so any
 difference is visible.
 
-## Clustering and filtering
+## Settings
 
-`--algorithm agglomerative` (default, exactly `--n-clusters` groups), `butina` (`--cutoff`) or `bitbirch`
-(`--bitbirch-threshold`); the last two decide the number of clusters themselves. Only the actives are
-clustered, so the all-pairs memory guard applies to the actives count, not the file size.
+| Setting | What it does | Default |
+|---|---|---|
+| `--n-folds` | the most folds to build; fewer come out when the clusters run short | 5 |
+| `--test-pos-per-fold` | test actives per fold | 100 |
+| `--test-neg-fraction` | share of **all** the inactives in each fold's test set, drawn fresh per fold | 0.25 |
+| `--test-pos-pick` | `random` (as ml-pipeline-aircheck) or `maxmin` (spread across the cluster) | `random` |
+| `--max-active-share` | a cluster with more than this share of the actives is never tested on; 1.0 turns the rule off | 0.5 |
 
-`--pos-filter-col` keeps only the actives a numeric column says are strong enough, e.g.
-`--pos-filter-col target_count --pos-filter-min 10`. It applies before clustering, so weak actives are not
-clustered, not tested and not trained on.
+Only the actives are clustered, so the memory guard applies to the actives count, not the file size.
+
+### Shared with the other methods
+
+| Setting | What it does | Default |
+|---|---|---|
+| `--algorithm` | `agglomerative` (exactly `--n-clusters`, `--linkage`), `butina` (`--cutoff`) or `bitbirch` (`--bitbirch-threshold`, `--bitbirch-branching-factor`); the last two decide the cluster count themselves | `agglomerative` |
+| `--n-clusters` / `--linkage` | agglomerative only | 20 / `average` |
+| `--cutoff` | butina only: Tanimoto distance; lower = tighter, more clusters | 0.35 |
+| `--bitbirch-threshold` / `--bitbirch-branching-factor` | bitbirch only; higher threshold = more clusters | 0.65 / 50 |
+| `--bitbirch-merge` | bitbirch only: its merge criterion (`diameter`, `radius`, `tolerance`, `tolerance_tough`) | `diameter` |
+| `--fingerprint-col` | the column clustered, read as binary (anything above 0 is a 1) | `ECFP4` |
+| `--smiles-col` / `--label-col` | the other columns read | `SMILES` / `LABEL` |
+| `--pos-filter-col` | a numeric column; actives outside `--pos-filter-min` / `--pos-filter-max` are **dropped** before clustering, so they are neither clustered, tested nor trained on. Off unless named. Useful when there are more actives than the clustering can hold, or to keep only the ones you trust | none / 5 / none |
+| `--nrows` | use only the first N rows of the file | all |
+| `--seed` | the random seed | 42 |
+
+`agglomerative` and `butina` build an all-pairs distance matrix and raise a `MemoryError` naming the size
+past `folds.MAX_PAIRWISE_GB` (8 GB); above that use `bitbirch`, which needs
+`pip install git+https://github.com/mqcomplab/bitbirch`. `bitbirch` needs no distance matrix but does need a float32 copy of the fingerprints
+(about 4 bytes per bit per molecule, so ~3.8 GB for 460,000 x 2,048 bits).
 
 ## What the JSON records
 

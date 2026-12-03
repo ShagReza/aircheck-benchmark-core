@@ -13,7 +13,8 @@ from .report import make_report
 
 # Settings passed on to the fold method; left out on the command line -> the method's own default
 FOLD_SETTINGS = ("n_folds", "seed", "algorithm", "n_clusters", "linkage", "cutoff", "bitbirch_threshold",
-                 "bitbirch_branching_factor", "test_pos_per_fold", "test_neg_fraction", "neg_multiple",
+                 "bitbirch_branching_factor", "bitbirch_merge", "test_pos_per_fold", "test_neg_fraction",
+                 "neg_multiple",
                  "min_folds", "max_active_share", "fallback", "test_pos_pick")
 
 
@@ -43,6 +44,8 @@ def main(argv=None):
     p.add_argument("--cutoff", type=float, help="cluster methods, butina only: Tanimoto distance cutoff")
     p.add_argument("--bitbirch-threshold", type=float, help="cluster methods, bitbirch only")
     p.add_argument("--bitbirch-branching-factor", type=int, help="cluster methods, bitbirch only")
+    p.add_argument("--bitbirch-merge", choices=["diameter", "radius", "tolerance", "tolerance_tough"],
+                   help="cluster methods, bitbirch only: its merge criterion (default diameter)")
     p.add_argument("--test-pos-per-fold", type=int, help="cluster methods: test actives per fold")
     p.add_argument("--test-neg-fraction", type=float, help="cluster_positives only: share of all inactives")
     p.add_argument("--test-pos-pick", choices=["random", "maxmin"],
